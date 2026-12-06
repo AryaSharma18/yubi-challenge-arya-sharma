@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Bond Pricing Engine</title>
+<style>
+:root{box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px);
+--bg:#f6f7f9;--card:#fff;--tx:#14171f;--mut:#667085;--bd:#e2e5ea;--ac:#4338ca;--ok:#047857}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+@media(prefers-color-scheme:dark){:root:not([data-theme="light"]){color-scheme:dark;--bg:#0f1115;--card:#181b22;--tx:#e8eaf0;--mut:#98a2b3;--bd:#2a2f3a;--ac:#8b9cff;--ok:#34d399}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--tx);font:15px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif}
+main{max-width:860px;margin:0 auto;padding:20px 16px 40px}
+h1{font-size:22px;margin:0 0 2px}p.sub{color:var(--mut);margin:0 0 18px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px}
+.card{background:var(--card);border:1px solid var(--bd);border-radius:12px;padding:16px;margin-bottom:14px}
+label{display:block;font-size:12px;color:var(--mut);margin-bottom:3px}
+input,select{width:100%;padding:8px;border:1px solid var(--bd);border-radius:8px;background:var(--bg);color:var(--tx);font:inherit}
+button{background:var(--ac);color:#fff;border:0;border-radius:8px;padding:10px 18px;font:inherit;cursor:pointer;margin-top:14px}
+:root[data-theme="dark"]{color-scheme:dark;--bg:#0f1115;--card:#181b22;--tx:#e8eaf0;--mut:#98a2b3;--bd:#2a2f3a;--ac:#8b9cff;--ok:#34d399}
+.big{font-size:26px;font-weight:650}.k{font-size:12px;color:var(--mut)}
+.err{color:#d92d20;margin-top:10px}.wrap{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-size:13px}td,th{padding:6px 10px;border-bottom:1px solid var(--bd);text-align:right}th:first-child,td:first-child{text-align:left}
+.note{font-size:12px;color:var(--mut)}
+</style></head><body><main>
+<h1>Bond Pricing Engine</h1>
+<p class="sub">Every number on this page is computed by the Python engine through <code>/api/price</code>.</p>
+<div class="card"><div class="grid">
+<div><label>Face value</label><input id="face" type="number" value="1000"></div>
+<div><label>Coupon rate (%)</label><input id="cpn" type="number" step="0.01" value="7"></div>
+<div><label>Frequency</label><select id="freq"><option value="1">Annual</option><option value="2" selected>Semi-annual</option><option value="4">Quarterly</option><option value="12">Monthly</option></select></div>
+<div><label>Day count</label><select id="dc"><option>30/360</option><option>30E/360</option><option>ACT/360</option><option>ACT/365</option><option>ACT/ACT</option></select></div>
+<div><label>Issue date</label><input id="iss" type="date" value="2024-03-15"></div>
+<div><label>Maturity date</label><input id="mat" type="date" value="2031-03-15"></div>
+<div><label>Settlement date</label><input id="set" type="date" value="2026-12-07"></div>
+<div><label>Business-day rule</label><select id="bd"><option value="following">Following</option><option value="modified_following">Modified following</option><option value="preceding">Preceding</option><option value="none">None</option></select></div>
+<div><label>Solve for</label><select id="mode"><option value="price">Price from yield</option><option value="yield">Yield from clean price</option></select></div>
+<div><label id="vlab">Yield (%)</label><input id="val" type="number" step="0.0001" value="7.5"></div>
+</div><button id="go">Calculate</button><div class="err" id="err"></div></div>
+<div id="out" hidden>
+<div class="grid">
+<div class="card"><div class="k" id="k1">Clean price</div><div class="big" id="clean"></div></div>
+<div class="card"><div class="k">Dirty price</div><div class="big" id="dirty"></div></div>
+<div class="card"><div class="k">Accrued interest</div><div class="big" id="acc"></div></div>
+<div class="card"><div class="k" id="k4">Yield</div><div class="big" id="yld"></div></div></div>
+<div class="grid">
+<div class="card"><div class="k">Modified duration</div><div class="big" id="md"></div></div>
+<div class="card"><div class="k">Macaulay duration</div><div class="big" id="mac"></div></div>
+<div class="card"><div class="k">Convexity</div><div class="big" id="cv"></div></div>
+<div class="card"><div class="k">DV01 (per 100 face)</div><div class="big" id="dv"></div></div></div>
+<div class="card"><b>Price–yield curve</b><svg id="cv_svg" viewBox="0 0 600 220" width="100%" style="display:block"></svg><p class="note">Clean price for yields ±3% around your input. The dot is your current yield.</p></div>
+<div class="card"><b>Cash-flow schedule</b><div class="wrap"><table><thead><tr><th>Coupon date</th><th>Payment date</th><th>Cash flow (per face)</th></tr></thead><tbody id="rows"></tbody></table></div>
+<p class="note">Prices are quoted per 100 face. Payment dates move for weekends using the chosen rule .</p></div>
+</div>
+<script>
+const $=id=>document.getElementById(id),f6=x=>Number(x).toFixed(6);
+$('mode').onchange=()=>{const p=$('mode').value=='price';$('vlab').textContent=p?'Yield (%)':'Clean price (per 100)';$('val').value=p?7.5:98.184789};
+function chart(c,y){const s=$('cv_svg'),W=600,H=220,m=34,xs=c.map(a=>a.y),ps=c.map(a=>a.p),x0=Math.min(...xs),x1=Math.max(...xs),p0=Math.min(...ps),p1=Math.max(...ps);
+const X=v=>m+(v-x0)/(x1-x0||1)*(W-2*m),Y=v=>H-m-(v-p0)/(p1-p0||1)*(H-2*m);
+s.innerHTML=`<polyline fill="none" stroke="var(--ac)" stroke-width="2.5" points="${c.map(a=>X(a.y)+','+Y(a.p)).join(' ')}"/>`+
+`<circle cx="${X(y)}" cy="${Y(c.reduce((b,a)=>Math.abs(a.y-y)<Math.abs(b.y-y)?a:b).p)}" r="5" fill="var(--ok)"/>`+
+`<text x="${m}" y="${H-8}" font-size="11" fill="var(--mut)">${(x0*100).toFixed(1)}%</text><text x="${W-m}" y="${H-8}" font-size="11" text-anchor="end" fill="var(--mut)">${(x1*100).toFixed(1)}%</text>`+
+`<text x="4" y="${m}" font-size="11" fill="var(--mut)">${p1.toFixed(1)}</text><text x="4" y="${H-m}" font-size="11" fill="var(--mut)">${p0.toFixed(1)}</text>`}
+$('go').onclick=async()=>{const e=$('err');e.textContent='';e.style.color='';
+const mode=$('mode').value,v=+$('val').value;
+const body={face:$('face').value,coupon_rate:$('cpn').value/100,frequency:+$('freq').value,issue:$('iss').value,maturity:$('mat').value,settle:$('set').value,
+day_count:$('dc').value,business_day:$('bd').value,mode,value:mode=='price'?v/100:v};
+try{const r=await fetch('/api/price',{method:'POST',body:JSON.stringify(body)}),d=await r.json();if(!r.ok)throw d.error;
+$('clean').textContent=d.clean;$('dirty').textContent=d.dirty;$('acc').textContent=d.accrued;$('yld').textContent=(d.yield*100).toFixed(6)+'%';
+$('md').textContent=d.risk.modified.toFixed(4);$('mac').textContent=d.risk.macaulay.toFixed(4);$('cv').textContent=d.risk.convexity.toFixed(4);$('dv').textContent=d.risk.dv01.toFixed(6);
+$('rows').innerHTML=d.schedule.map(x=>`<tr><td>${x.coupon_date}</td><td>${x.pay_date}</td><td>${x.cashflow.toFixed(2)}</td></tr>`).join('');
+chart(d.curve,d.yield);$('out').hidden=false;e.style.color='var(--ok)';e.textContent='Calculated ✓ – results are below'}
+catch(x){e.textContent=String(x);$('out').hidden=true}};
+$('go').click();
+</script></main></body></html>

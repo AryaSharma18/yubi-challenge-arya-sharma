@@ -1,0 +1,2 @@
+{"face": 1000, "coupon_rate": 0.07, "frequency": 2, "issue": "2024-03-15", "maturity": "2031-03-15",
+ "day_count": "30/360", "business_day": "following", "holidays": ["2027-03-15"]}
